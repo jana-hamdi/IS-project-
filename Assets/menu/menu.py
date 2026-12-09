@@ -4,20 +4,29 @@ menu.py - Main menu for "Mister Bomber-B" (Pygame).
 Usage from main.py:
 
     import pygame
-    from menu import show_menu
+    from menu import show_menu, set_window_icon
 
     pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    screen = pygame.display.set_mode((600, 640))
+    pygame.display.set_caption("Mister Bomber-B")
+    set_window_icon()
     clock = pygame.time.Clock()
 
-    choice = show_menu(screen, clock)   # returns "start" or "quit"
-    if choice == "quit":
+    result = show_menu(screen, clock)
+    if result == "quit":
         pygame.quit()
         raise SystemExit
-    # ... otherwise start the game loop
+    action, mode = result          # action == "start", mode == "escape" or "fight"
 
-Controls: Up/Down arrows + Enter, or the mouse (hover + click).
-Expects logo.png (and optionally icon.png) inside assets/images/.
+Flow: Main menu -> (Start Game) -> Mode select -> returns ("start", mode)
+
+Modes (edit the MODES list below to rename or change them):
+    "escape" : win by reaching the exit door first
+    "fight"  : win by knocking out all of the opponent's hearts
+
+Controls: Up/Down (or Left/Right on the mode screen) + Enter, or the mouse.
+ESC goes back one screen. Expects logo.png and icon.png in assets/images/.
+Optional: pass a SoundManager as `sounds=` to play the "click" sound.
 """
 import os
 import math
@@ -32,8 +41,24 @@ BTN = (52, 58, 88)
 BTN_HOVER = (255, 170, 40)
 BTN_BORDER = (20, 22, 36)
 BTN_TEXT_HOVER = (40, 20, 10)
+RED = (225, 70, 70)
+
+# ---------- game modes ----------
+MODES = [
+    {
+        "id": "escape",
+        "title": "ESCAPE",
+        "desc": ["Race the AI", "to the exit door.", "First one out wins!"],
+    },
+    {
+        "id": "fight",
+        "title": "FIGHT",
+        "desc": ["Bomb the AI", "until its hearts", "run out. Last one wins!"],
+    },
+]
 
 
+# ---------- helpers ----------
 def _find_image(name):
     """Look for assets/images/<name> relative to this file or its parent."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -44,13 +69,22 @@ def _find_image(name):
     return None
 
 
-def _load_logo(max_width):
+def set_window_icon():
+    """Set the window icon from assets/images/icon.png (call after set_mode)."""
+    path = _find_image("icon.png")
+    if path:
+        pygame.display.set_icon(pygame.image.load(path))
+
+
+def _load_logo(max_width, max_height=None):
     path = _find_image("logo.png")
     if path is None:
         return None
     logo = pygame.image.load(path).convert_alpha()
-    if logo.get_width() > max_width:
-        ratio = max_width / logo.get_width()
+    ratio = min(1.0, max_width / logo.get_width())
+    if max_height:
+        ratio = min(ratio, max_height / logo.get_height())
+    if ratio < 1.0:
         size = (int(logo.get_width() * ratio), int(logo.get_height() * ratio))
         logo = pygame.transform.smoothscale(logo, size)
     return logo
@@ -66,6 +100,11 @@ def _gradient(size):
     return surf
 
 
+def _click(sounds):
+    if sounds is not None:
+        sounds.play("click")
+
+
 def _draw_button(screen, rect, label, font, selected):
     color = BTN_HOVER if selected else BTN
     pygame.draw.rect(screen, BTN_BORDER, rect.inflate(6, 6), border_radius=14)
@@ -74,7 +113,24 @@ def _draw_button(screen, rect, label, font, selected):
     screen.blit(text, text.get_rect(center=rect.center))
 
 
-def _how_to_play(screen, clock, bg):
+def _draw_heart(screen, cx, cy, size, color):
+    r = size // 4
+    pygame.draw.circle(screen, color, (cx - r, cy - r // 2), r)
+    pygame.draw.circle(screen, color, (cx + r, cy - r // 2), r)
+    pygame.draw.polygon(screen, color, [
+        (cx - 2 * r, cy - r // 4), (cx + 2 * r, cy - r // 4), (cx, cy + int(1.6 * r))])
+
+
+def _draw_door(screen, cx, cy, size, color):
+    w, h = int(size * 0.7), size
+    frame = pygame.Rect(0, 0, w, h)
+    frame.center = (cx, cy)
+    pygame.draw.rect(screen, color, frame, width=4, border_radius=8)
+    pygame.draw.circle(screen, color, (frame.right - 10, frame.centery), 4)
+
+
+# ---------- screens ----------
+def _how_to_play(screen, clock, bg, sounds=None):
     w, h = screen.get_size()
     title_font = pygame.font.SysFont("arial", 40, bold=True)
     font = pygame.font.SysFont("arial", 24)
@@ -85,7 +141,8 @@ def _how_to_play(screen, clock, bg):
         "Bomb explodes after 2.5 seconds in a + shape",
         "Explosions destroy boxes and hurt anyone nearby",
         "Each player has 3 hearts",
-        "Win: reach the exit door first, or knock out the AI",
+        "Escape mode: reach the exit door first",
+        "Fight mode: knock out all the AI's hearts",
     ]
     while True:
         for event in pygame.event.get():
@@ -93,6 +150,7 @@ def _how_to_play(screen, clock, bg):
                 pygame.quit()
                 raise SystemExit
             if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                _click(sounds)
                 return
         screen.blit(bg, (0, 0))
         title = title_font.render("How to Play", True, BTN_HOVER)
@@ -108,10 +166,93 @@ def _how_to_play(screen, clock, bg):
         clock.tick(60)
 
 
-def show_menu(screen, clock=None):
-    """Show the main menu. Returns "start" or "quit"."""
+def _mode_select(screen, clock, bg, sounds=None):
+    """Pick a game mode. Returns the mode id, "back", or "quit"."""
+    w, h = screen.get_size()
+    logo = _load_logo(int(w * 0.6), 110)
+    title_font = pygame.font.SysFont("arial", 30, bold=True)
+    head_font = pygame.font.SysFont("arial", 34, bold=True)
+    desc_font = pygame.font.SysFont("arial", 19)
+    btn_font = pygame.font.SysFont("arial", 26, bold=True)
+    small = pygame.font.SysFont("arial", 18)
+
+    card_w, card_h, gap = min(250, (w - 60) // 2), 270, 20
+    total = len(MODES) * card_w + (len(MODES) - 1) * gap
+    x0 = (w - total) // 2
+    top = 30 + (logo.get_height() if logo else 60) + 70
+    cards = [pygame.Rect(x0 + i * (card_w + gap), top, card_w, card_h)
+             for i in range(len(MODES))]
+    back_rect = pygame.Rect(0, 0, min(200, w - 80), 50)
+    back_rect.midtop = (w // 2, top + card_h + 25)
+
+    selected = 0          # index into MODES; len(MODES) means the Back button
+    t = 0.0
+    while True:
+        t += clock.tick(60) / 1000.0
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "quit"
+            if event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_LEFT, pygame.K_UP):
+                    selected = (selected - 1) % (len(MODES) + 1)
+                elif event.key in (pygame.K_RIGHT, pygame.K_DOWN):
+                    selected = (selected + 1) % (len(MODES) + 1)
+                elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    _click(sounds)
+                    return "back" if selected == len(MODES) else MODES[selected]["id"]
+                elif event.key == pygame.K_ESCAPE:
+                    _click(sounds)
+                    return "back"
+            if event.type == pygame.MOUSEMOTION:
+                for i, rect in enumerate(cards):
+                    if rect.collidepoint(event.pos):
+                        selected = i
+                if back_rect.collidepoint(event.pos):
+                    selected = len(MODES)
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                for i, rect in enumerate(cards):
+                    if rect.collidepoint(event.pos):
+                        _click(sounds)
+                        return MODES[i]["id"]
+                if back_rect.collidepoint(event.pos):
+                    _click(sounds)
+                    return "back"
+
+        screen.blit(bg, (0, 0))
+        if logo:
+            screen.blit(logo, logo.get_rect(midtop=(w // 2, 25)))
+        head = head_font.render("Choose Your Mode", True, TEXT)
+        screen.blit(head, head.get_rect(center=(w // 2, top - 32)))
+
+        for i, (mode, rect) in enumerate(zip(MODES, cards)):
+            sel = i == selected
+            r = rect.move(0, -int(abs(math.sin(t * 4)) * 4) if sel else 0)
+            pygame.draw.rect(screen, BTN_BORDER, r.inflate(8, 8), border_radius=18)
+            pygame.draw.rect(screen, BTN_HOVER if sel else BTN, r, border_radius=14)
+            fg = BTN_TEXT_HOVER if sel else TEXT
+            icon_col = BTN_TEXT_HOVER if sel else (BTN_HOVER if mode["id"] == "escape" else RED)
+            cx, cy = r.centerx, r.y + 62
+            if mode["id"] == "escape":
+                _draw_door(screen, cx, cy, 64, icon_col)
+            else:
+                _draw_heart(screen, cx, cy, 72, icon_col)
+            title = title_font.render(mode["title"], True, fg)
+            screen.blit(title, title.get_rect(center=(r.centerx, r.y + 125)))
+            for j, line in enumerate(mode["desc"]):
+                s = desc_font.render(line, True, fg)
+                screen.blit(s, s.get_rect(center=(r.centerx, r.y + 170 + j * 26)))
+
+        _draw_button(screen, back_rect, "Back", btn_font, selected == len(MODES))
+        hint = small.render("Arrows + Enter, or use the mouse  |  ESC = back", True, MUTED)
+        screen.blit(hint, hint.get_rect(center=(w // 2, h - 22)))
+        pygame.display.flip()
+
+
+def show_menu(screen, clock=None, sounds=None):
+    """Show the menu flow. Returns ("start", mode_id) or "quit"."""
     if clock is None:
         clock = pygame.time.Clock()
+    set_window_icon()
     w, h = screen.get_size()
     bg = _gradient((w, h))
     logo = _load_logo(int(w * 0.92))
@@ -129,27 +270,37 @@ def show_menu(screen, clock=None):
         rect.y = top + i * (btn_h + gap)
         rects.append(rect)
 
+    def activate(action):
+        """Run an action. Returns a value to leave the menu with, or None to stay."""
+        _click(sounds)
+        if action == "help":
+            _how_to_play(screen, clock, bg, sounds)
+            return None
+        if action == "start":
+            choice = _mode_select(screen, clock, bg, sounds)
+            if choice == "quit":
+                return "quit"
+            if choice == "back":
+                return None
+            return ("start", choice)
+        return "quit"
+
     selected = 0
     t = 0.0
     while True:
-        dt = clock.tick(60) / 1000.0
-        t += dt
-        mouse = pygame.mouse.get_pos()
+        t += clock.tick(60) / 1000.0
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return "quit"
+            result = None
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_UP:
                     selected = (selected - 1) % len(items)
                 elif event.key == pygame.K_DOWN:
                     selected = (selected + 1) % len(items)
                 elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                    action = items[selected][1]
-                    if action == "help":
-                        _how_to_play(screen, clock, bg)
-                    else:
-                        return action
+                    result = activate(items[selected][1])
                 elif event.key == pygame.K_ESCAPE:
                     return "quit"
             if event.type == pygame.MOUSEMOTION:
@@ -159,11 +310,10 @@ def show_menu(screen, clock=None):
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 for i, rect in enumerate(rects):
                     if rect.collidepoint(event.pos):
-                        action = items[i][1]
-                        if action == "help":
-                            _how_to_play(screen, clock, bg)
-                        else:
-                            return action
+                        selected = i
+                        result = activate(items[i][1])
+            if result is not None:
+                return result
 
         screen.blit(bg, (0, 0))
 
@@ -189,8 +339,6 @@ if __name__ == "__main__":
     pygame.init()
     screen = pygame.display.set_mode((600, 640))
     pygame.display.set_caption("Mister Bomber-B")
-    icon_path = _find_image("icon.png")
-    if icon_path:
-        pygame.display.set_icon(pygame.image.load(icon_path))
+    set_window_icon()
     print("Menu returned:", show_menu(screen))
     pygame.quit()
