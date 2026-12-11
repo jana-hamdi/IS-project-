@@ -71,13 +71,13 @@ def _find_image(name):
 
 def set_window_icon():
     """Set the window icon from assets/images/icon.png (call after set_mode)."""
-    path = _find_image("icon.png")
+    path = _find_image("D:\\Mister Bomber-B\\Assets\\icon\\icon.png")
     if path:
         pygame.display.set_icon(pygame.image.load(path))
 
 
 def _load_logo(max_width, max_height=None):
-    path = _find_image("logo.png")
+    path = _find_image("D:\\Mister Bomber-B\\Assets\\logo\\logo.png")
     if path is None:
         return None
     logo = pygame.image.load(path).convert_alpha()
