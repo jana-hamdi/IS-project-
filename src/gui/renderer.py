@@ -286,4 +286,4 @@ class Renderer:
 
         self._draw_hud(state)
 
-        pygame.display.flip()
+        
