@@ -59,35 +59,45 @@ MODES = [
 
 
 # ---------- helpers ----------
+
 def _find_image(name):
-    """Look for assets/images/<name> relative to this file or its parent."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    for base in (here, os.path.dirname(here)):
-        path = os.path.join(base, "assets", "images", name)
-        if os.path.exists(path):
-            return path
+    """Find an asset relative to the Assets directory."""
+    assets_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(assets_dir, name)
+
+    if os.path.exists(path):
+        return path
+
     return None
 
 
 def set_window_icon():
-    """Set the window icon from assets/images/icon.png (call after set_mode)."""
-    path = _find_image("D:\\Mister Bomber-B\\Assets\\icon\\icon.png")
+    """Set the window icon."""
+    path = _find_image("icon/icon.png")
     if path:
         pygame.display.set_icon(pygame.image.load(path))
 
 
 def _load_logo(max_width, max_height=None):
-    path = _find_image("D:\\Mister Bomber-B\\Assets\\logo\\logo.png")
+    path = _find_image("logo/logo.png")
     if path is None:
         return None
+
     logo = pygame.image.load(path).convert_alpha()
     ratio = min(1.0, max_width / logo.get_width())
+
     if max_height:
         ratio = min(ratio, max_height / logo.get_height())
+
     if ratio < 1.0:
-        size = (int(logo.get_width() * ratio), int(logo.get_height() * ratio))
+        size = (
+            int(logo.get_width() * ratio),
+            int(logo.get_height() * ratio)
+        )
         logo = pygame.transform.smoothscale(logo, size)
+
     return logo
+
 
 
 def _gradient(size):
