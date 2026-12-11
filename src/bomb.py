@@ -12,6 +12,7 @@ class Bomb:
     explosion_delay: float = 2.5
     exploded: bool = False
     damage_applied: bool = False
+    owner: str = None
 
     def remaining_time(self, current_time=None):
         if current_time is None:

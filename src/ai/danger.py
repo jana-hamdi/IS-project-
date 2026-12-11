@@ -1,93 +1,171 @@
 
-from .bfs import bfs
+from collections import deque
+
+from ..settings import DIRECTIONS
+from ..player import is_walkable
 
 
 def get_danger_zones(state):
-    """
-    Calculate all cells that may be affected by active bombs.
-
-    Returns a set of dangerous positions.
-    """
+    """Return all cells that will be affected by active bombs."""
 
     danger_zones = set()
 
     for bomb in state.bombs:
 
-        # Ignore bombs that have already exploded.
         if bomb.exploded:
             continue
 
-        # Get the cells affected by this bomb.
         affected_cells = bomb.get_explosion_cells(state.board)
-
         danger_zones.update(affected_cells)
 
     return danger_zones
 
 
 def is_ai_in_danger(state):
-    """
-    Check whether the AI is currently inside a bomb danger zone.
-    """
+    """Check whether the AI is currently inside an active bomb's blast area."""
 
     danger_zones = get_danger_zones(state)
 
     return state.ai.position in danger_zones
 
 
-def find_escape_path(state):
+def _get_explosion_times(state):
     """
-    Find the shortest path from the AI position
-    to the nearest reachable safe cell.
+    Map every blast cell to the remaining time of bombs
+    that will affect it.
+    """
 
-    Returns a list of positions.
-    Returns an empty list if no safe path exists.
+    explosion_times = {}
+
+    for bomb in state.bombs:
+
+        if bomb.exploded:
+            continue
+
+        remaining = max(0.0, float(bomb.remaining_time()))
+
+        affected_cells = bomb.get_explosion_cells(state.board)
+
+        for cell in affected_cells:
+
+            if cell not in explosion_times:
+                explosion_times[cell] = []
+
+            explosion_times[cell].append(remaining)
+
+    return explosion_times
+
+
+def find_escape_path(state, seconds_per_move=0.45):
+    """
+    Find a time-aware BFS path to a safe cell.
+
+    Unlike ordinary BFS danger avoidance, this allows the AI
+    to cross a future blast cell if it can leave before detonation.
     """
 
     start = state.ai.position
 
-    danger_zones = get_danger_zones(state)
+    explosion_times = _get_explosion_times(state)
 
-    # If the AI is already safe, no escape is needed.
-    if start not in danger_zones:
+    if start not in explosion_times:
         return [start]
 
-    # Allow the AI to leave its current dangerous cell.
-    # All other dangerous cells are blocked.
-    blocked_cells = danger_zones - {start}
+    if seconds_per_move <= 0:
+        return []
 
-    best_path = []
+    queue = deque([
+        (start, [start], 0)
+    ])
 
-    # Search for the nearest reachable safe cell.
-    for row in range(len(state.board)):
-        for col in range(len(state.board[0])):
+    visited = {start}
 
-            goal = (row, col)
+    # Do not walk through other active bombs.
+    bomb_positions = {
+        bomb.position
+        for bomb in state.bombs
+        if not bomb.exploded and bomb.position != start
+    }
 
-            # Skip dangerous cells.
-            if goal in danger_zones:
+    epsilon = 0.001
+
+    while queue:
+
+        current, path, steps = queue.popleft()
+
+        elapsed_time = steps * seconds_per_move
+        next_arrival_time = (steps + 1) * seconds_per_move
+
+        # The AI must leave its current cell before it explodes.
+        current_explosions = explosion_times.get(current, [])
+
+        if any(
+            elapsed_time - epsilon <= explosion_time
+            <= next_arrival_time + epsilon
+            for explosion_time in current_explosions
+        ):
+            continue
+
+        row, col = current
+
+        for dr, dc in DIRECTIONS.values():
+
+            neighbor = (row + dr, col + dc)
+
+            if neighbor in visited:
                 continue
 
-            path = bfs(
-                state.board,
-                start,
-                goal,
-                blocked_cells
+            if neighbor in bomb_positions:
+                continue
+
+            if not is_walkable(neighbor, state.board):
+                continue
+
+            next_steps = steps + 1
+
+            arrival_time = next_steps * seconds_per_move
+            departure_time = arrival_time + seconds_per_move
+
+            neighbor_explosions = explosion_times.get(neighbor, [])
+
+            # Ignore explosions that will already have happened
+            # before the AI reaches this cell.
+            future_explosions = [
+                explosion_time
+                for explosion_time in neighbor_explosions
+                if explosion_time >= arrival_time - epsilon
+            ]
+
+            # This cell will be safe when the AI reaches it.
+            if not future_explosions:
+
+                return path + [neighbor]
+
+            # The AI cannot stay in this cell if it will explode
+            # before the next movement decision.
+            unsafe_while_occupying = any(
+                arrival_time - epsilon
+                <= explosion_time
+                <= departure_time + epsilon
+                for explosion_time in future_explosions
             )
 
-            if path:
-                if not best_path or len(path) < len(best_path):
-                    best_path = path
+            if unsafe_while_occupying:
+                continue
 
-    return best_path
+            visited.add(neighbor)
+
+            queue.append((
+                neighbor,
+                path + [neighbor],
+                next_steps
+            ))
+
+    return []
 
 
 def find_nearest_safe_place(state):
-    """
-    Return the nearest reachable safe position.
-
-    Returns None if no safe position can be reached.
-    """
+    """Return the nearest safe destination for the AI."""
 
     path = find_escape_path(state)
 
@@ -97,39 +175,15 @@ def find_nearest_safe_place(state):
     return path[-1]
 
 
-def can_escape(state, seconds_per_move=0.5):
-    """
-    Check whether the AI has enough time to reach a safe cell.
+def can_escape(state, seconds_per_move=0.45):
+    """Check whether the AI can reach a safe cell before detonation."""
 
-    seconds_per_move is an estimated movement time for one cell.
-    """
-
-    # No danger means no escape is needed.
     if not is_ai_in_danger(state):
         return True
 
-    path = find_escape_path(state)
-
-    # No reachable safe path.
-    if not path:
-        return False
-
-    # Calculate the estimated time needed to escape.
-    number_of_steps = len(path) - 1
-    escape_time = number_of_steps * seconds_per_move
-
-    # Find the remaining time of active bombs.
-    active_bombs = [
-        bomb for bomb in state.bombs
-        if not bomb.exploded
-    ]
-
-    if not active_bombs:
-        return True
-
-    nearest_explosion_time = min(
-        bomb.remaining_time()
-        for bomb in active_bombs
+    path = find_escape_path(
+        state,
+        seconds_per_move=seconds_per_move
     )
 
-    return escape_time < nearest_explosion_time
+    return bool(path and len(path) > 1)
